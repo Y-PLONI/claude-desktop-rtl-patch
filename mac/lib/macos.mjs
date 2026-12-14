@@ -196,6 +196,18 @@ export function verifySignature(appPath) {
     return run('/usr/bin/codesign', ['--verify', appPath], { allowFail: true }).status === 0;
 }
 
+/**
+ * True when the bundle satisfies its own designated requirement. A plain
+ * `codesign --verify` exits 0 even when it does not ("valid on disk" but "does
+ * not satisfy its designated Requirement" -- only visible in verbose output),
+ * and macOS then cannot match the app to any privacy grant it stored.
+ */
+export function satisfiesDesignatedRequirement(appPath) {
+    const r = run('/usr/bin/codesign', ['--verify', '--strict', '--verbose=2', appPath], { allowFail: true });
+    const text = (r.stderr || '') + (r.stdout || '');
+    return r.status === 0 && !/does not satisfy/i.test(text);
+}
+
 /** The app's designated requirement text ("identifier ... and anchor apple generic ..."). */
 export function designatedRequirement(appPath) {
     const r = run('/usr/bin/codesign', ['-d', '-r-', appPath], { allowFail: true });
@@ -233,31 +245,38 @@ export function writeAdhocEntitlements(appPath, out) {
 }
 
 /**
- * Ad-hoc signs what the patch changed, innermost first:
+ * Signs what the patch changed, innermost first:
  * - Electron Framework (its integrity digest was rewritten), when `framework`;
  * - the Electron helper apps, which load that framework: their hardened runtime
  *   would reject a framework without Anthropic's team ID (library validation),
  *   so they are re-signed without it, keeping their own entitlements;
  * - the outer bundle (app.asar, Info.plist), also without hardened runtime.
  * Squirrel, Mantle, native modules and the rest keep Anthropic's signatures.
- * The outer bundle keeps its original designated requirement, so Claude's own
- * updater still accepts Anthropic-signed updates (it checks a new version
- * against the running app's requirement); the watcher then re-patches.
+ *
+ * `identity` is { hash, keychain } of the local signing identity (see
+ * signing-identity.mjs); without it the signature is ad-hoc, which macOS cannot
+ * tie a privacy grant to. `requirement` becomes the outer designated requirement.
+ * It must be one the signature satisfies: Anthropic's own requirement, kept so
+ * Claude's updater still accepts Anthropic-signed updates, cannot be satisfied
+ * by an ad-hoc signature, so it is only ever passed together with an `or` clause
+ * for the local identity (localRequirement) -- and the caller checks the result
+ * with satisfiesDesignatedRequirement.
  */
-export function adhocSign(appPath, entitlementsFile, requirement, { framework = false } = {}) {
+export function signBundle(appPath, entitlementsFile, requirement, { framework = false, identity = null } = {}) {
+    const id = identity ? ['--sign', identity.hash, '--keychain', identity.keychain] : ['--sign', '-'];
     const fw = path.join(appPath, 'Contents', 'Frameworks');
     if (framework) {
         // A framework is signed through its current version ("ambiguous bundle" otherwise).
         const efw = path.join(fw, 'Electron Framework.framework');
         const versioned = path.join(efw, 'Versions', 'Current');
-        run('/usr/bin/codesign', ['--force', '--sign', '-', fs.existsSync(versioned) ? fs.realpathSync(versioned) : efw]);
+        run('/usr/bin/codesign', ['--force', ...id, fs.existsSync(versioned) ? fs.realpathSync(versioned) : efw]);
         for (const name of fs.readdirSync(fw)) {
             if (/Helper.*\.app$/.test(name)) {
-                run('/usr/bin/codesign', ['--force', '--sign', '-', '--preserve-metadata=entitlements', path.join(fw, name)]);
+                run('/usr/bin/codesign', ['--force', ...id, '--preserve-metadata=entitlements', path.join(fw, name)]);
             }
         }
     }
-    const args = ['--force', '--sign', '-', '--entitlements', entitlementsFile];
+    const args = ['--force', ...id, '--entitlements', entitlementsFile];
     if (requirement) args.push('-r=designated => ' + requirement);
     run('/usr/bin/codesign', [...args, appPath]);
 }

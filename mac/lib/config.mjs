@@ -119,6 +119,7 @@ export function loadConfig() {
     c.mode = toMode(raw.mode) || c.mode;
     c.autoUpdate = raw.autoUpdate === true;
     c.lang = raw.lang === 'he' || raw.lang === 'en' ? raw.lang : '';
+    c.consoleLang = raw.consoleLang === 'he' ? 'he' : 'en';
     if (typeof raw.nodePath === 'string' && path.isAbsolute(raw.nodePath)) c.nodePath = raw.nodePath;
     return c;
 }

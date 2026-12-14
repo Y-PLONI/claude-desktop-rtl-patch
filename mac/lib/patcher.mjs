@@ -387,6 +387,9 @@ export function apply(cfg, opts = {}) {
 
         log.step('Claude Code in Hebrew (F): ' + cfg.claudeCodeHebrew);
         if (!syncClaudeCodeHebrew(cfg.claudeCodeHebrew, blocks, nodePath) && cfg.claudeCodeHebrew === 'off') log.info('Nothing to change.');
+        const after = loadState();
+        after.claudeCodeHebrew = cfg.claudeCodeHebrew;
+        saveState(after);
         if (result.launchAfter) mac.launchApp(result.target);
         return result;
     });

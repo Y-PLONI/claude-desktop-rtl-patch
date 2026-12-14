@@ -16,7 +16,9 @@ curl -fsSL https://raw.githubusercontent.com/Y-PLONI/claude-desktop-rtl-patch/ma
 
 <div dir="rtl">
 
-נפתח תפריט (בעברית אם המק בעברית). השאר את ברירות המחדל ובחר **1**.
+נפתח חלון התיקון — אותו חלון כמו במקורי (בעברית אם המק בעברית, עם מעבר לאנגלית), בחלון macOS רגיל. השאירו את ברירות המחדל ולחצו **"החלת התיקון"**. היומן מוצג בחלון בזמן אמת.
+
+מעדיפים תפריט טקסט? הוסיפו `--console` (בטרמינל של מק עברית מוצגת הפוכה, ולכן התפריט הזה באנגלית כברירת מחדל; `L` מחליף שפה).
 
 **דרישות:** macOS על Apple Silicon או Intel, Claude Desktop ב־`/Applications`, ו־[Node.js](https://nodejs.org) 18 ומעלה (`brew install node`). אין צורך ב־Xcode וגם לא ב־sudo.
 
@@ -26,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/Y-PLONI/claude-desktop-rtl-patch/ma
 - שני העותקים חולקים את אותם נתונים (חשבון, שיחות), ולכן לא יכולים לרוץ יחד — המתקין מציע לסגור את המקורי.
 - macOS ישאל פעם אחת את סיסמת המק כדי לאפשר גישה ל־"Claude Safe Storage" במחזיק המפתחות. בחר **Always Allow**. אחרי כל החלה מחדש (למשל אחרי עדכון) השאלה עלולה לחזור פעם אחת.
 
-## התכונות (אותם מקשים כמו במקורי)
+## התכונות (בחלון: הריבועים ו"אפשרויות נוספות"; בתפריט הטקסט: אותם מקשים כמו במקורי)
 
 | מקש | תכונה | ברירת מחדל |
 | :---: | :--- | :---: |
@@ -80,7 +82,7 @@ curl -fsSL https://raw.githubusercontent.com/Y-PLONI/claude-desktop-rtl-patch/ma
 | חתימה | החלפת תעודה ב־`cowork-svc.exe` | חתימת ad-hoc ל־Electron Framework, ל־helpers ולחבילה החיצונית; ה־entitlements נשמרים (כולל virtualization ל־Cowork), חוץ מאלה שקשורים ל־Team ID של Anthropic |
 | אימות קוד | חתימת RSA על `patch.ps1` | אותה חתימה נבדקת לפני השימוש ב־payloads |
 
-הקבצים: [`install.sh`](install.sh) (הורדה והפעלה), [`patch-mac.mjs`](patch-mac.mjs) (תפריט ופרמטרים), [`lib/`](lib) (הצינור), [`test/`](test) (`node --test mac/test/`).
+הקבצים: [`install.sh`](install.sh) (הורדה והפעלה), [`patch-mac.mjs`](patch-mac.mjs) (פרמטרים ותפריט טקסט), [`gui/`](gui) ו־[`lib/gui-server.mjs`](lib/gui-server.mjs) (החלון: דף HTML עם הטקסטים של המקורי מ־`src/patcher-gui-strings.json`, שרת על 127.0.0.1 עם טוקן אקראי, ו־WKWebView בחלון נייטיבי), [`lib/`](lib) (הצינור), [`test/`](test) (`node --test mac/test/`).
 
 ## הסרה
 
@@ -106,4 +108,4 @@ All features of the upstream Windows patch on macOS, using upstream's own payloa
 curl -fsSL https://raw.githubusercontent.com/Y-PLONI/claude-desktop-rtl-patch/mac-support/mac/install.sh | bash
 ```
 
-By default a separate `~/Applications/Claude-RTL.app` is built (APFS clone → same `app.asar` editor as upstream → new header hash written to `Info.plist`'s `ElectronAsarIntegrity`, plus the digest of that dictionary that Electron 45+ pins in `Electron Framework` (`__DATA_CONST,__asar_integrity`) → ad-hoc signature of Electron Framework, its helpers and the outer bundle, keeping entitlements minus Anthropic-team-bound ones, and the outer designated requirement so Claude's updater still works). `--mode in-place` patches `/Applications/Claude.app` itself with a clone kept as backup. Options A–F, actions 1–4 and all `patch.ps1` switch names are supported; option D reports a macOS Chrome identity. Requirements: Node.js 18+, no Xcode, no sudo. Tests: `node --test mac/test/`.
+By default a separate `~/Applications/Claude-RTL.app` is built (APFS clone → same `app.asar` editor as upstream → new header hash written to `Info.plist`'s `ElectronAsarIntegrity`, plus the digest of that dictionary that Electron 45+ pins in `Electron Framework` (`__DATA_CONST,__asar_integrity`) → ad-hoc signature of Electron Framework, its helpers and the outer bundle, keeping entitlements minus Anthropic-team-bound ones, and the outer designated requirement so Claude's updater still works). `--mode in-place` patches `/Applications/Claude.app` itself with a clone kept as backup. It opens the same patcher window as upstream (upstream's own English/Hebrew strings, in a native WKWebView window); `--console` gives the text menu. Options A–F, actions 1–4 and all `patch.ps1` switch names are supported; option D reports a macOS Chrome identity. Requirements: Node.js 18+, no Xcode, no sudo. Tests: `node --test mac/test/`.

@@ -13,7 +13,7 @@ const VALUE_FLAGS = {
 };
 const BOOL_FLAGS = {
     apply: 'apply', remove: 'remove', uninstall: 'remove', restore: 'remove', status: 'status',
-    auto: 'auto', check: 'check', shortcut: 'shortcut', menu: 'menu', console: 'menu',
+    auto: 'auto', check: 'check', shortcut: 'shortcut', menu: 'menu', console: 'menu', gui: 'gui', launch: 'launch',
     nolaunch: 'noLaunch', yes: 'yes', y: 'yes', allowunsigned: 'allowUnsigned', help: 'help', h: 'help',
 };
 

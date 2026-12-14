@@ -301,6 +301,7 @@ export function quitApp(appPath, timeoutMs = 20000) {
 }
 
 export function launchApp(appPath) {
+    if (process.env.CLAUDE_RTL_NO_LAUNCH) return; // tests
     run('/usr/bin/open', ['-n', appPath], { allowFail: true });
 }
 

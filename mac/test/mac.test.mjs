@@ -152,3 +152,22 @@ test('integrity digest slot is rewritten through a framework symlink', async () 
     // A slot that does not match the old dictionary is never touched.
     assert.throws(() => updateIntegrityDigest(real, oldD, newD), /does not match/);
 });
+
+test('every string the patcher window uses exists in English and Hebrew', async () => {
+    const { MAC_GUI_STRINGS } = await import('../lib/gui-strings.mjs');
+    const up = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'patcher-gui-strings.json'), 'utf8').replace(/^﻿/, ''));
+    const html = fs.readFileSync(path.join(ROOT, 'mac', 'gui', 'index.html'), 'utf8');
+    const keys = new Set([...html.matchAll(/data-t="([A-Za-z]+)"/g), ...html.matchAll(/\bt\('([A-Za-z]+)'/g)].map((m) => m[1]));
+    assert.ok(keys.size > 40);
+    for (const lang of ['en', 'he']) {
+        const all = { ...up[lang], ...MAC_GUI_STRINGS[lang] };
+        const missing = [...keys].filter((k) => typeof all[k] !== 'string');
+        assert.deepEqual(missing, [], lang + ' is missing: ' + missing.join(', '));
+    }
+    assert.deepEqual(Object.keys(MAC_GUI_STRINGS.en).sort(), Object.keys(MAC_GUI_STRINGS.he).sort());
+});
+
+test('the native window script is valid JavaScript', () => {
+    const r = nodeCheck(fs.readFileSync(path.join(ROOT, 'mac', 'gui', 'window.js'), 'utf8'));
+    assert.equal(r.status, 0, r.stderr);
+});

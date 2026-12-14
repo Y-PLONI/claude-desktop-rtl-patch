@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Claude Desktop RTL patch -- macOS entry point.
 //
-//   node mac/patch-mac.mjs                 interactive menu (Hebrew or English)
+//   node mac/patch-mac.mjs                 the patcher window (Hebrew or English)
+//   node mac/patch-mac.mjs --console       the same in a text menu
 //   node mac/patch-mac.mjs --apply         apply with the saved choices
 //   node mac/patch-mac.mjs --remove        remove the patch
 //   node mac/patch-mac.mjs --status
@@ -12,7 +13,8 @@
 //   --custom-font-placement everywhere|settings  --force-english-locale on|off|en-GB|en-US
 //   --fix-browser-fingerprint on|off  --hebrew-ui auto|menu|off  --claude-code-hebrew on|off
 // macOS only:  --mode copy|in-place  --auto-update on|off  --shortcut  --no-launch
-//              --yes  --lang he|en  --auto [--check]  --allow-unsigned
+//              --launch  --yes  --lang he|en  --auto [--check]  --allow-unsigned
+//              --console (text menu instead of the window)
 // A switch is saved and used every time the patch is applied, including
 // automatic re-applies after Claude updates. Without --apply the menu opens
 // with the switches already set.
@@ -37,11 +39,38 @@ const REF = process.env.CLAUDE_RTL_REF || 'mac-support';
 // ---- prompts -----------------------------------------------------------------
 
 let rl = null;
+/** A line of text (closes its readline right after, so raw key reads can follow). */
 function ask(q) {
-    if (!rl) rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    return new Promise((resolve) => rl.question(q, (a) => resolve((a || '').trim())));
+    rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    return new Promise((resolve) => rl.question(q, (a) => { rl.close(); rl = null; resolve((a || '').trim()); }));
 }
-const yes = (a, def = true) => (a === '' ? def : /^(y|yes|כ|כן)$/i.test(a));
+
+/** One key press, no Enter needed (the menu choice). Pasted keys queue up. */
+const keyQueue = [];
+function askKey(q) {
+    process.stdout.write(q);
+    if (!process.stdin.isTTY) return ask('');
+    const take = () => {
+        const k = keyQueue.shift();
+        if (k === '\u0003' || k === '\u0004') { process.stdout.write('\n'); process.exit(130); } // Ctrl-C / Ctrl-D
+        process.stdout.write((/^[\x20-\x7e]$/.test(k) ? k : '') + '\n');
+        return k === '\r' || k === '\n' ? '' : k;
+    };
+    if (keyQueue.length) return Promise.resolve(take());
+    return new Promise((resolve) => {
+        process.stdin.setRawMode(true);
+        process.stdin.resume();
+        const onEnd = () => process.exit(0);
+        process.stdin.once('end', onEnd);
+        process.stdin.once('data', (d) => {
+            process.stdin.removeListener('end', onEnd);
+            process.stdin.setRawMode(false);
+            process.stdin.pause();
+            keyQueue.push(...Array.from(d.toString('utf8')));
+            resolve(take());
+        });
+    });
+}
 
 // ---- actions -----------------------------------------------------------------
 
@@ -49,6 +78,10 @@ function langOf(cfg) {
     if (cfg.lang) return cfg.lang;
     return (mac.systemLanguages()[0] || '').toLowerCase().startsWith('he') ? 'he' : 'en';
 }
+
+// macOS Terminal does not lay out right-to-left text, so the text menu is in
+// English unless Hebrew was picked there explicitly (the window has both).
+function consoleLang(cfg) { return cfg.consoleLang === 'he' ? 'he' : 'en'; }
 
 function setAutoUpdate(cfg, on, L) {
     if (on) {
@@ -63,7 +96,7 @@ function setAutoUpdate(cfg, on, L) {
     saveConfig(cfg);
 }
 
-async function doApply(cfg, L, { interactive, noLaunch, assumeYes, allowUnsigned }) {
+async function doApply(cfg, L, { interactive, noLaunch, forceLaunch, assumeYes, allowUnsigned }) {
     const firstCopy = cfg.mode === 'copy' && !mac.appInfo(patcher.targetPath(cfg));
     let quitOthers = false;
     if (cfg.mode === 'copy') {
@@ -73,9 +106,9 @@ async function doApply(cfg, L, { interactive, noLaunch, assumeYes, allowUnsigned
         }
     }
     console.log('\n' + t(L, 'applying'));
-    const r = patcher.apply(cfg, { launch: noLaunch ? false : (interactive || quitOthers ? true : undefined), quitOthers, allowUnsigned });
+    const r = patcher.apply(cfg, { launch: noLaunch ? false : (forceLaunch || interactive || quitOthers ? true : undefined), quitOthers, allowUnsigned });
     console.log('\n' + color('32', t(L, 'done')));
-    if (r.built && firstCopy) {
+    if (r.built && firstCopy && !process.env.CLAUDE_RTL_FROM_GUI) {
         console.log('\n' + color('33', t(L, 'firstRunTitle')));
         for (const line of t(L, 'firstRun')) console.log('  - ' + line);
     }
@@ -145,9 +178,9 @@ async function fontFlow(cfg, L) {
 
 async function menu(cfg, flags) {
     for (;;) {
-        const L = langOf(cfg);
+        const L = consoleLang(cfg);
         printMenu(cfg, L);
-        const k = (await ask('\n' + t(L, 'choose') + ': ')).toUpperCase();
+        const k = (await askKey('\n' + t(L, 'choose') + ': ')).toUpperCase();
         try {
             switch (k) {
                 case 'A': cfg.rtl = cfg.rtl === 'on' ? 'off' : 'on'; break;
@@ -177,7 +210,7 @@ async function menu(cfg, flags) {
                 case '3': console.log(t(L, 'shortcutMade', watcher.createShortcut({ repo: REPO, ref: REF }))); await ask(t(L, 'pressEnter')); break;
                 case '4': setAutoUpdate(cfg, !watcher.isWatcherInstalled(), L); await ask(t(L, 'pressEnter')); break;
                 case '5': console.log(); printStatus(cfg, L); console.log('  ' + t(L, 'logAt', P.log)); await ask('\n' + t(L, 'pressEnter')); break;
-                case 'L': cfg.lang = L === 'he' ? 'en' : 'he'; break;
+                case 'L': cfg.consoleLang = L === 'he' ? 'en' : 'he'; break;
                 case '0': case 'Q': case '': saveConfig(cfg); return;
                 default: break;
             }
@@ -207,7 +240,7 @@ async function main() {
     if (process.platform !== 'darwin') throw new Error('this is the macOS patcher; on Windows use install.ps1');
     const { set, act } = parseArgs(process.argv.slice(2));
     if (act.help) {
-        const text = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 22).map((l) => l.replace(/^\/\/ ?/, '')).join('\n');
+        const text = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1).filter((l, i, a) => a.slice(0, i + 1).every((x) => x.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n');
         console.log(text);
         return 0;
     }
@@ -242,10 +275,21 @@ async function main() {
     }
     const interactive = process.stdin.isTTY && process.stdout.isTTY;
     if (act.apply) {
-        await doApply(cfg, L, { interactive: interactive && !act.yes, noLaunch: act.noLaunch, assumeYes: act.yes, allowUnsigned: act.allowUnsigned });
+        await doApply(cfg, L, { interactive: interactive && !act.yes, noLaunch: act.noLaunch, forceLaunch: act.launch, assumeYes: act.yes, allowUnsigned: act.allowUnsigned });
         return 0;
     }
     if (set.autoUpdate !== undefined || act.shortcut) return 0;
+    // The patcher window, as upstream opens by default; -Console / --console
+    // is the text menu, which is also the fallback.
+    if (!act.menu && (act.gui || interactive)) {
+        try {
+            const { runGui } = await import('./lib/gui-server.mjs');
+            await runGui({ openWindow: !process.env.CLAUDE_RTL_GUI_HEADLESS });
+            return 0;
+        } catch (e) {
+            log.warn('The patcher window could not open (' + e.message + '); using the text menu.');
+        }
+    }
     if (!interactive) { printStatus(cfg, L); console.log('\n(--apply to apply, --help for options)'); return 0; }
     await menu(cfg, act);
     return 0;

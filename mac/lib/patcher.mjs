@@ -9,10 +9,13 @@
 //                                          (ElectronAsarIntegrity), and that
 //                                          dictionary's digest -> Electron
 //                                          Framework bytes; fuse untouched
-//   swap cert in cowork-svc.exe, re-sign   ad-hoc sign Electron Framework, its
-//                                          helpers and the outer bundle, keeping
-//                                          entitlements (minus team-bound ones)
-//                                          and the designated requirement
+//   swap cert in cowork-svc.exe, re-sign   sign Electron Framework, its helpers
+//                                          and the outer bundle with a local
+//                                          self-signed identity (ad-hoc if that
+//                                          fails), keeping entitlements (minus
+//                                          team-bound ones); the designated
+//                                          requirement is Anthropic's OR the
+//                                          local identity's (see signing-identity.mjs)
 //   restart Claude                         swap the bundle in, restart it
 //
 // By default the patched app is a separate copy, ~/Applications/Claude-RTL.app,
@@ -27,12 +30,13 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 import {
-    P, PATCHER_VERSION, COPY_TARGET, SOURCE_CANDIDATES,
+    P, STATE_DIR, PATCHER_VERSION, COPY_TARGET, SOURCE_CANDIDATES,
     loadState, saveState, needsDesktopPatch, optionsSummary, writeJsonAtomic,
 } from './config.mjs';
 import { loadUpstream, claudeCodeHebrewFilesJson } from './upstream.mjs';
 import { macBrowserFpMain } from './fp-mac.mjs';
 import * as mac from './macos.mjs';
+import { ensureIdentity, localRequirement } from './signing-identity.mjs';
 import { log } from './log.mjs';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -331,9 +335,27 @@ export function buildPatchedBundle({ source, staging, blocks, cfg, copyMode }) {
     log.info('Entitlements kept: ' + (e.kept.join(', ') || 'none'));
     if (e.dropped.length) log.info('Entitlements dropped (need Anthropic\'s team ID): ' + e.dropped.join(', '));
     const dr = mac.designatedRequirement(source.path);
-    mac.adhocSign(staging, ent, dr, { framework: digest === 'updated' });
+    // A stable local identity, so macOS can remember privacy grants (Documents,
+    // microphone ...) for the patched app. Without one, fall back to ad-hoc.
+    let identity = null;
+    try {
+        identity = ensureIdentity(path.join(STATE_DIR, 'signing'));
+        log.info('Signing identity: local certificate ' + identity.hash.slice(0, 12) + '...');
+    } catch (err) {
+        log.warn('Could not set up the local signing identity (' + err.message + '); falling back to an ad-hoc signature. ' +
+            'macOS will then ask for Documents, microphone and similar permissions again after every re-patch.');
+    }
+    // Anthropic's requirement stays (Claude's updater checks an update against it),
+    // but an ad-hoc signature can never satisfy it, so then it is dropped.
+    const requirement = identity ? localRequirement(dr, identity.hash) : null;
+    mac.signBundle(staging, ent, requirement, { framework: digest === 'updated', identity });
     if (!mac.verifySignature(staging)) throw new Error('the re-signed bundle does not verify');
-    log.ok('Bundle ad-hoc signed and verified' + (dr ? ' (designated requirement kept for Claude\'s updater)' : '') + '.');
+    if (!mac.satisfiesDesignatedRequirement(staging)) {
+        throw new Error('the re-signed bundle does not satisfy its own designated requirement (macOS could not remember its permissions)');
+    }
+    report.signing = identity ? 'identity' : 'adhoc';
+    log.ok('Bundle signed (' + (identity ? 'local identity' : 'ad-hoc') + ') and verified' +
+        (identity ? '; designated requirement kept for Claude\'s updater.' : '.'));
     return report;
 }
 
@@ -417,7 +439,7 @@ function applyDesktop(cfg, state, opts, blocks) {
     const buildDir = fs.mkdtempSync(path.join(P.work, 'build-'));
     const staging = path.join(buildDir, path.basename(target));
     try {
-        buildPatchedBundle({ source, staging, blocks, cfg, copyMode });
+        const built = buildPatchedBundle({ source, staging, blocks, cfg, copyMode });
 
         log.step('Installing');
         // In place: keep an untouched clone first, for "remove".
@@ -441,6 +463,7 @@ function applyDesktop(cfg, state, opts, blocks) {
         Object.assign(state, {
             installed: true, mode: cfg.mode, target, sourceVersion: source.version, sourcePath: source.path,
             patchedAt: new Date().toISOString(), patcherVersion: PATCHER_VERSION, options: optionsSummary(cfg),
+            signing: built.signing,
         });
         saveState(state);
         clearFailures();
@@ -508,6 +531,7 @@ function clearFailures() { fs.rmSync(P.failures, { force: true }); }
  * Decides whether the installed patch needs rebuilding:
  * 'pristine'  -- Claude's updater replaced the patched app with a stock one;
  * 'newer'     -- a newer untouched Claude is installed than the one patched;
+ * 'resign'    -- patched before the local signing identity existed (state.signing unset);
  * 'missing'   -- the in-place app is gone; null when nothing is needed.
  */
 export function autoCheck(cfg, state = loadState()) {
@@ -515,6 +539,9 @@ export function autoCheck(cfg, state = loadState()) {
     const t = mac.appInfo(state.target);
     if (!t) return state.mode === 'in-place' ? { reason: 'missing' } : null;
     if (!t.patched) return { reason: 'pristine', version: t.version };
+    // Patched by a version that signed ad-hoc with a requirement it could never
+    // satisfy: macOS kept asking for Documents/microphone permissions. Re-sign once.
+    if (state.signing === undefined) return { reason: 'resign', version: t.version, running: mac.isRunning(state.target) };
     const src = findSource(cfg, state, { verify: false });
     if (src && mac.compareVersions(src.version, t.patchSourceVersion) > 0) {
         return { reason: 'newer', version: src.version, running: mac.isRunning(state.target) };
@@ -530,7 +557,11 @@ export function autoRun(cfg, { checkOnly = false } = {}) {
     if (checkOnly) return { action: 'needed', ...need };
     // A newer Claude while the patched (older) one is open: wait for it to close
     // instead of interrupting work; the next watcher run picks it up.
-    if (need.reason === 'newer' && need.running) {
+    if ((need.reason === 'newer' || need.reason === 'resign') && need.running) {
+        if (need.reason === 'resign') {
+            log.info('The patched Claude will be re-signed (so macOS can remember its permissions) once Claude is closed.');
+            return { action: 'postponed', ...need };
+        }
         log.info('Claude ' + need.version + ' is available; the patch will be re-applied once Claude is closed.');
         return { action: 'postponed', ...need };
     }

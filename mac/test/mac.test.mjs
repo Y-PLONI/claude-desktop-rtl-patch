@@ -171,3 +171,48 @@ test('the native window script is valid JavaScript', () => {
     const r = nodeCheck(fs.readFileSync(path.join(ROOT, 'mac', 'gui', 'window.js'), 'utf8'));
     assert.equal(r.status, 0, r.stderr);
 });
+
+// ---- signing: macOS must be able to match the patched app to its privacy grants ----
+
+test('local requirement: Anthropic\'s OR the local identity\'s', async () => {
+    const { localRequirement } = await import('../lib/signing-identity.mjs');
+    const hash = 'AB'.repeat(20);
+    assert.equal(
+        localRequirement('identifier "x" and anchor apple generic', hash),
+        '(identifier "x" and anchor apple generic) or (identifier "com.anthropic.claudefordesktop" and certificate leaf = H"' + 'ab'.repeat(20) + '")');
+    assert.equal(localRequirement(null, hash), 'identifier "com.anthropic.claudefordesktop" and certificate leaf = H"' + 'ab'.repeat(20) + '"');
+});
+
+test('a bundle signed ad-hoc with Anthropic\'s requirement is caught; the local identity fixes it', { skip: process.platform !== 'darwin' }, async () => {
+    const mac = await import('../lib/macos.mjs');
+    const { ensureIdentity, localRequirement } = await import('../lib/signing-identity.mjs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-rtl-sign-'));
+    try {
+        const app = path.join(dir, 'Fake.app');
+        fs.mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true });
+        fs.copyFileSync('/bin/ls', path.join(app, 'Contents', 'MacOS', 'Fake'));
+        fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'),
+            '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
+            '<key>CFBundleExecutable</key><string>Fake</string>' +
+            '<key>CFBundleIdentifier</key><string>' + mac.BUNDLE_ID + '</string>' +
+            '<key>CFBundlePackageType</key><string>APPL</string></dict></plist>');
+        const ent = path.join(dir, 'ent.plist');
+        fs.writeFileSync(ent, '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>');
+        const anthropic = 'identifier "' + mac.BUNDLE_ID + '" and anchor apple generic and certificate leaf[subject.OU] = "' + mac.ANTHROPIC_TEAM + '"';
+
+        // What the patcher used to do: plain `codesign --verify` passes, the requirement is not met.
+        mac.signBundle(app, ent, anthropic);
+        assert.ok(mac.verifySignature(app), 'a plain verify does not notice the problem');
+        assert.equal(mac.satisfiesDesignatedRequirement(app), false);
+
+        const id = ensureIdentity(path.join(dir, 'signing'));
+        mac.signBundle(app, ent, localRequirement(anthropic, id.hash), { identity: id });
+        assert.ok(mac.verifySignature(app));
+        assert.equal(mac.satisfiesDesignatedRequirement(app), true);
+
+        // The identity is reused, so the requirement (and macOS's stored grants) stay the same.
+        assert.equal(ensureIdentity(path.join(dir, 'signing')).hash, id.hash);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

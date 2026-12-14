@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const PATCHER_VERSION = 'mac-1.0.0';
+export const PATCHER_VERSION = 'mac-1.0.1';
 
 export const STATE_DIR = process.env.CLAUDE_RTL_STATE_DIR ||
     path.join(os.homedir(), 'Library', 'Application Support', 'ClaudeRtlPatch');

@@ -9,6 +9,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import vm from 'node:vm';
 
 process.env.CLAUDE_RTL_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-rtl-test-'));
 
@@ -85,6 +86,74 @@ test('everything on: font, locale, fingerprint, Hebrew UI', () => {
     assert.match(p.main, /var PRELOAD_SHA256 = 'abab/);
     assert.ok(p.fpEnabled);
     assert.equal(nodeCheck(p.main).status, 0, nodeCheck(p.main).stderr);
+});
+
+// One run of the claude.ai window over the same localStorage. `payload` is the real
+// injected renderer code (null: the stock app, as right after a Claude update).
+function claudeRun(ls, payload) {
+    const timers = [];
+    const localStorage = {
+        getItem: (k) => (k in ls ? ls[k] : null),
+        setItem: (k, v) => { ls[k] = String(v); },
+        removeItem: (k) => { delete ls[k]; },
+    };
+    const window = { localStorage, fetch() {}, setInterval: (f) => timers.push(f), addEventListener() {} };
+    window.top = window;
+    if (payload) {
+        vm.runInNewContext(payload, {
+            window, location: { hostname: 'claude.ai', href: 'https://claude.ai/' }, console, URL,
+            process: { contextIsolated: false }, require: () => ({}), document: { querySelector: () => null },
+        });
+    }
+    return { language: ls['spa:locale'], tick: () => timers.forEach((f) => f()) };
+}
+// What claude.ai does when the server reports the account's language.
+const accountLanguage = (ls) => { ls['spa:locale'] = 'en-US'; ls['spa:account-locale'] = 'en-US'; };
+const hebrewOnly = (state) => {
+    const c = cfg({ rtl: 'off' });
+    setHebrewUi(c, state);
+    return { c, code: buildPayloads(up.blocks, c).renderer };
+};
+
+test('Hebrew interface comes back after the stock app ran for a moment (Claude update)', () => {
+    const { code } = hebrewOnly('auto');
+    const ls = { 'spa:locale': 'en-US' };
+    assert.equal(claudeRun(ls, code).language, 'he');
+    assert.equal(JSON.parse(ls['claude-rtl-patch:hebrew-ui-prev']).locale, 'en-US', 'upstream still saves the previous language');
+    for (let i = 0; i < 2; i++) { // every update, not only the first
+        claudeRun(ls, null);
+        accountLanguage(ls);
+        assert.equal(claudeRun(ls, code).language, 'he');
+        assert.equal(ls['spa:locale-source'], 'user_choice');
+    }
+});
+
+test('Hebrew interface: an install that already lost Hebrew is repaired', () => {
+    const { c, code } = hebrewOnly('auto');
+    const ls = { 'spa:locale': 'en-US', 'spa:locale-source': 'user_choice', 'claude-rtl-patch:hebrew-ui-applied': c.hebrewUiApplyId };
+    assert.equal(claudeRun(ls, code).language, 'he');
+});
+
+test('Hebrew interface: a language picked in the patched app is respected', () => {
+    const { code } = hebrewOnly('auto');
+    const ls = {};
+    const run = claudeRun(ls, code);
+    ls['spa:locale'] = 'fr-FR';
+    run.tick();
+    assert.equal(claudeRun(ls, code).language, 'fr-FR');
+    accountLanguage(ls);
+    assert.equal(claudeRun(ls, code).language, 'en-US', 'only Hebrew needs putting back');
+});
+
+test('Hebrew interface in "menu" mode: never switched on, but kept once picked', () => {
+    const { code } = hebrewOnly('menu');
+    const ls = { 'spa:locale': 'en-US' };
+    const run = claudeRun(ls, code);
+    assert.equal(run.language, 'en-US');
+    ls['spa:locale'] = 'he';
+    run.tick();
+    accountLanguage(ls);
+    assert.equal(claudeRun(ls, code).language, 'he');
 });
 
 test('RTL off with only the layout option still gets the marker (for idempotency)', () => {

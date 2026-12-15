@@ -72,6 +72,8 @@ curl -fsSL https://raw.githubusercontent.com/Y-PLONI/claude-desktop-rtl-patch/ma
 
 העדכון של Claude עצמו ממשיך לעבוד: החתימה המחודשת שומרת את ה־designated requirement המקורי, כך שהמעדכן של Claude מקבל את הגרסה החדשה (החתומה ע"י Anthropic) ומתקין אותה — בלי הפאץ'. עם אפשרות **4** פועל LaunchAgent שמזהה את זה (ושינוי ב־`/Applications/Claude.app`) ומחיל את הפאץ' מחדש עם ההגדרות השמורות, ומציג התראה. אם הגרסה הישנה פתוחה בזמן שמותקנת גרסה חדשה במקום אחר, ההחלה ממתינה עד ש־Claude ייסגר.
 
+מיד אחרי עדכון Claude רץ כמה שניות בלי הפאץ', ובזמן הזה הוא עלול להחזיר את הממשק לשפת החשבון (אנגלית). החל מ־`mac-1.0.2` הפאץ' זוכר באיזו שפה השתמשת כשהוא פעל, ומחזיר את העברית בהפעלה הבאה. שפה אחרת שבחרת בעצמך נשמרת.
+
 ## איך זה עובד
 
 | | Windows (המקורי) | macOS (כאן) |
@@ -109,6 +111,10 @@ curl -fsSL https://raw.githubusercontent.com/Y-PLONI/claude-desktop-rtl-patch/ma
 ```
 
 By default a separate `~/Applications/Claude-RTL.app` is built (APFS clone → same `app.asar` editor as upstream → new header hash written to `Info.plist`'s `ElectronAsarIntegrity`, plus the digest of that dictionary that Electron 45+ pins in `Electron Framework` (`__DATA_CONST,__asar_integrity`) → signature of Electron Framework, its helpers and the outer bundle with a local self-signed identity (created once, kept in its own keychain under `~/Library/Application Support/ClaudeRtlPatch/signing/`, never added to your keychains or the system trust settings), keeping entitlements minus Anthropic-team-bound ones; the outer designated requirement is Anthropic's *or* the local identity's, so Claude's updater still works and macOS can remember the Documents/microphone permissions you grant, across re-patches too). `--mode in-place` patches `/Applications/Claude.app` itself with a clone kept as backup. It opens the same patcher window as upstream (upstream's own English/Hebrew strings, in a native WKWebView window); `--console` gives the text menu. Options A–F, actions 1–4 and all `patch.ps1` switch names are supported; option D reports a macOS Chrome identity. Requirements: Node.js 18+, no Xcode, no sudo. Tests: `node --test mac/test/`.
+
+### The interface turned English after an update
+
+Right after an update Claude runs for a few seconds without the patch, and in that time claude.ai may store the account's language (the server does not accept Hebrew there) over the Hebrew choice. Upstream's `auto` switches to Hebrew only once, so the interface stayed in English although the patch had been re-applied. From `mac-1.0.2` the patched app remembers the language it was last used in and puts Hebrew back (`mac/lib/hebrew-keep.mjs`); another language you pick yourself is kept.
 
 ### Permission prompts that keep coming back
 

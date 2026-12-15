@@ -37,6 +37,7 @@ import { loadUpstream, claudeCodeHebrewFilesJson } from './upstream.mjs';
 import { macBrowserFpMain } from './fp-mac.mjs';
 import * as mac from './macos.mjs';
 import { ensureIdentity, localRequirement } from './signing-identity.mjs';
+import { hebrewKeepCode } from './hebrew-keep.mjs';
 import { log } from './log.mjs';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -67,7 +68,8 @@ export function buildPayloads(blocks, cfg, { fpPreloadPath = P.fpPreload, fpPrel
             .split("'__HEBREW_UI_MODE__'").join("'" + cfg.hebrewUi + "'")
             .split("'__HEBREW_UI_KEEP_LTR__'").join("'" + keepLtr + "'")
             .split("'__HEBREW_UI_APPLY_ID__'").join("'" + cfg.hebrewUiApplyId + "'");
-        renderer = (renderer + '\n' + ui).trim();
+        // Before upstream's code: it decides what that code finds in localStorage.
+        renderer = [renderer, hebrewKeepCode(cfg), ui].filter(Boolean).join('\n').trim();
     }
     // The ASAR helper recognizes an already-patched renderer file by this marker.
     if (renderer && !renderer.includes('CLAUDE RTL PATCH START')) {
